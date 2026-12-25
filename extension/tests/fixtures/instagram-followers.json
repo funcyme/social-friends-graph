@@ -1,0 +1,21 @@
+{
+  "big_list": true,
+  "next_max_id": "cursor-abc",
+  "status": "ok",
+  "users": [
+    {
+      "full_name": "Alice Example",
+      "is_private": false,
+      "pk": "111",
+      "profile_pic_url": "https://example.invalid/alice.jpg",
+      "username": "alice.example"
+    },
+    {
+      "full_name": "Bob Example",
+      "is_private": true,
+      "pk": "222",
+      "profile_pic_url": "https://example.invalid/bob.jpg",
+      "username": "bob.example"
+    }
+  ]
+}

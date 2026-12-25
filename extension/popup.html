@@ -1,0 +1,49 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>social-friends-graph capture</title>
+  <link rel="stylesheet" href="popup.css">
+</head>
+<body>
+  <h1>Friends graph capture</h1>
+  <p class="hint">
+    Passive: open a friends / followers / following list yourself and scroll
+    it to the end. Nothing is clicked or fetched for you.
+  </p>
+
+  <section id="summary" class="summary">Loading…</section>
+  <p id="current-page" class="hint"></p>
+  <p id="host-warning" class="message" hidden>
+    Site access is not granted, so nothing can be captured.
+    <button id="grant-hosts" type="button">Grant site access</button>
+  </p>
+
+  <section>
+    <h2>Capture per service</h2>
+    <label><input type="checkbox" id="toggle-facebook"> Facebook</label>
+    <label><input type="checkbox" id="toggle-instagram"> Instagram</label>
+    <label><input type="checkbox" id="toggle-x"> X</label>
+  </section>
+
+  <section>
+    <h2>Lists</h2>
+    <ul id="lists" class="items"></ul>
+  </section>
+
+  <section>
+    <h2>Recent captures</h2>
+    <ul id="recent" class="items"></ul>
+  </section>
+
+  <section id="diagnostics" class="diagnostics"></section>
+
+  <div class="actions">
+    <button id="export" type="button">Export capture.json</button>
+    <button id="clear" type="button" class="danger">Clear captured data</button>
+  </div>
+  <p id="message" class="message" role="status"></p>
+
+  <script src="popup.js"></script>
+</body>
+</html>

@@ -1,0 +1,26 @@
+body {
+  font-family: system-ui, sans-serif;
+  font-size: 13px;
+  margin: 12px;
+  width: 340px;
+  color: #1c1e21;
+}
+h1 { font-size: 15px; margin: 0 0 4px; }
+h2 { font-size: 13px; margin: 14px 0 6px; }
+.hint { color: #555; margin: 0 0 10px; }
+.summary { font-weight: 600; }
+label { display: inline-block; margin-right: 12px; }
+.items { list-style: none; margin: 0; padding: 0; }
+.items li { padding: 3px 0; border-bottom: 1px solid #eee; }
+.badge {
+  border-radius: 8px;
+  padding: 0 6px;
+  font-size: 11px;
+  background: #ffe8a3;
+}
+.badge.complete { background: #b7e4c7; }
+.diagnostics { color: #555; margin-top: 10px; font-size: 12px; }
+.actions { display: flex; gap: 8px; margin-top: 14px; }
+button { flex: 1; padding: 7px 8px; cursor: pointer; }
+button.danger { color: #a4161a; }
+.message { min-height: 16px; color: #386641; }

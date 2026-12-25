@@ -1,0 +1,35 @@
+{
+  "data": {
+    "user": {
+      "edge_followed_by": {
+        "count": 2,
+        "edges": [
+          {
+            "node": {
+              "full_name": "Alice Example",
+              "id": "111",
+              "is_private": false,
+              "profile_pic_url": "https://example.invalid/alice.jpg",
+              "username": "alice.example"
+            }
+          },
+          {
+            "node": {
+              "full_name": "Bob Example",
+              "id": "222",
+              "is_private": true,
+              "username": "bob.example"
+            }
+          }
+        ],
+        "page_info": {
+          "end_cursor": null,
+          "has_next_page": false
+        }
+      },
+      "full_name": "Owner Example",
+      "id": "999",
+      "username": "owner.example"
+    }
+  }
+}

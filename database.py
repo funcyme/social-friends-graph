@@ -42,7 +42,7 @@ if args.cleanup:
     print(f'Cleaned up database {args.database}.')
 
 if args.generate:
-    db_cleanup()
+    db_cleanup(db_folder)
     users_db_graph = shared.Database.format_graph(users_db)
     for user in users_db_graph["users"]:
         user_name = shared.format_file_name(get_graph_name(user))

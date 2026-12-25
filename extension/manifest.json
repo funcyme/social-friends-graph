@@ -1,0 +1,54 @@
+{
+  "action": {
+    "default_popup": "popup.html",
+    "default_title": "social-friends-graph capture"
+  },
+  "background": {
+    "scripts": [
+      "parsers.js",
+      "store.js",
+      "background.js"
+    ]
+  },
+  "browser_specific_settings": {
+    "gecko": {
+      "id": "capture@social-friends-graph.local",
+      "strict_min_version": "127.0"
+    }
+  },
+  "content_scripts": [
+    {
+      "js": [
+        "content.js"
+      ],
+      "matches": [
+        "*://*.facebook.com/*",
+        "*://*.instagram.com/*",
+        "*://x.com/*",
+        "*://*.x.com/*",
+        "*://twitter.com/*",
+        "*://*.twitter.com/*"
+      ],
+      "run_at": "document_start"
+    }
+  ],
+  "description": "Passive capture of friends/followers/following lists you browse yourself, for the social-friends-graph project. It never clicks, scrolls, navigates or sends requests.",
+  "host_permissions": [
+    "*://*.facebook.com/*",
+    "*://*.instagram.com/*",
+    "*://x.com/*",
+    "*://*.x.com/*",
+    "*://twitter.com/*",
+    "*://*.twitter.com/*"
+  ],
+  "manifest_version": 3,
+  "name": "social-friends-graph capture",
+  "permissions": [
+    "activeTab",
+    "webRequest",
+    "webRequestBlocking",
+    "webRequestFilterResponse",
+    "storage"
+  ],
+  "version": "0.1.2"
+}
