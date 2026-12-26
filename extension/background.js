@@ -8,21 +8,22 @@
  *     passing every byte through to the page unchanged,
  *   - parses the copy into normalised observations and discards the raw
  *     payload immediately,
- *   - downloads the profile pictures whose URLs were captured that way
- *     (the one request the extension makes itself; see fetchPfp) and
- *     stores them next to the database unless --nopfp is set.
+ *   - downloads captured profile pictures and stores them next to the
+ *     database, unless saving profile pictures is turned off.
  *
- * What this never does: click, scroll, navigate, send its own requests to
- * the sites for lists, read cookies/tokens/headers, or store raw payloads.
+ * Bluesky and Mastodon have public APIs, so they are scanned directly from
+ * the popup (api.js), but only after the user presses Start scan. Passive
+ * capture never clicks, scrolls, navigates, sends list requests to
+ * Facebook/Instagram/X/TikTok, reads cookies/tokens/headers, or stores raw
+ * payloads.
  */
-/* global SFGParsers, SFGStore */
+/* global SFGParsers, SFGStore, SFGApi */
 'use strict';
 
 var STORAGE_KEY = 'sfg_state_v1';
 var PFP_STORAGE_KEY = 'sfg_pfps_v1';
 var MAX_PAYLOAD_BYTES = 5 * 1024 * 1024;
 var MAX_PFP_BYTES = 2 * 1024 * 1024;
-var CAPTURE_SOURCES = ['all', 'following', 'followers', 'friends'];
 
 var state = SFGStore.createState();
 var pfps = {}; // node key -> {url, mime, bytes, data_url, fetched_at}
@@ -30,6 +31,8 @@ var stateLoaded = false;
 var writeQueue = Promise.resolve();
 var pfpQueue = Promise.resolve();
 var routeByTab = {}; // tabId -> parsed route (from content.js)
+var scanStatus = null;
+var scanCancelRequested = false;
 
 function persist() {
   // Serialise writes so concurrent captures cannot clobber each other.
@@ -51,18 +54,28 @@ function loadState() {
     var saved = result && result[STORAGE_KEY];
     if (saved && saved.version === 1) {
       state = Object.assign(SFGStore.createState(), saved);
-      state.settings = Object.assign(SFGStore.defaultSettings(), saved.settings || {});
-      if (CAPTURE_SOURCES.indexOf(state.settings.source) === -1) {
-        state.settings.source = 'all';
-      }
-      state.settings.limit = Math.max(0, parseInt(state.settings.limit, 10) || 0);
+      state.settings = SFGStore.normalizeSettings(saved.settings);
+      state.scan_settings = SFGApi.normalizeScanSettings(saved.scan_settings);
       state.diagnostics = Object.assign(
         SFGStore.createState().diagnostics, saved.diagnostics || {});
+      // Diagnostic counters were renamed with the settings.
+      if (saved.diagnostics) {
+        state.diagnostics.ignored_connections_filter +=
+          saved.diagnostics.ignored_source_filter || 0;
+        state.diagnostics.people_limit_skipped_users +=
+          saved.diagnostics.limit_skipped_users || 0;
+      }
+      delete state.diagnostics.ignored_source_filter;
+      delete state.diagnostics.limit_skipped_users;
     }
     if (result && result[PFP_STORAGE_KEY]) pfps = result[PFP_STORAGE_KEY];
+    if (!state.scan_settings) {
+      state.scan_settings = SFGApi.normalizeScanSettings(null);
+    }
     stateLoaded = true;
     updateBadge();
   }).catch(function () {
+    state.scan_settings = SFGApi.normalizeScanSettings(null);
     stateLoaded = true;
   });
 }
@@ -99,7 +112,7 @@ function fetchPfp(job) {
 }
 
 function enqueuePfpJobs() {
-  if (!stateLoaded || state.settings.nopfp) return;
+  if (!stateLoaded || state.settings.saveProfilePictures === false) return;
   var jobs = SFGStore.collectPfpJobs(state, pfps);
   if (!jobs.length) return;
   // One download at a time, chained so bursts of captures cannot flood
@@ -147,7 +160,84 @@ function storageStatus(status) {
 function statusWithRoute(tabId) {
   var status = SFGStore.summarize(state);
   status.current_route = routeByTab[tabId] || null;
+  status.scan_status = scanStatus;
   return storageStatus(status);
+}
+
+function existingCompleteList(service, relation, username) {
+  var lists = Object.keys(state.lists).map(function (key) {
+    return state.lists[key];
+  });
+  for (var i = 0; i < lists.length; i++) {
+    var list = lists[i];
+    if (list.service === service && list.relation === relation &&
+        list.status === 'complete' && list.owner.username &&
+        list.owner.username.toLowerCase() === username.toLowerCase()) {
+      return list;
+    }
+  }
+  return null;
+}
+
+function startApiScan(inputSettings) {
+  if (scanStatus && scanStatus.running) {
+    return Promise.reject(new Error('A scan is already running'));
+  }
+  var settings = SFGApi.normalizeScanSettings(inputSettings);
+  if (!SFGApi.splitNames(settings.usernames).length) {
+    return Promise.reject(new Error('Enter at least one username to scan'));
+  }
+  // One normal setting controls profile pictures everywhere.
+  settings.keepProfilePictureLinks = state.settings.saveProfilePictures !== false;
+  state.settings[settings.service] = true;
+  state.scan_settings = settings;
+  scanCancelRequested = false;
+  scanStatus = {
+    running: true, cancelled: false, service: settings.service,
+    currentUser: null, currentDepth: 0, peopleScanned: 0,
+    peopleSkipped: 0, listsScanned: 0, listsReused: 0, errors: [],
+    startedAt: new Date().toISOString(), finishedAt: null
+  };
+  persist();
+
+  // The scan keeps running after the popup closes. Every finished list is
+  // applied and persisted immediately, including profile-picture downloads.
+  SFGApi.scan({
+    settings: settings,
+    callbacks: {
+      getExistingList: existingCompleteList,
+      applyProfile: function (profile) {
+        SFGStore.applyProfile(state, profile);
+        updateBadge();
+        persist().then(enqueuePfpJobs);
+      },
+      applyObservation: function (observation) {
+        SFGStore.applyObservation(state, observation);
+        updateBadge();
+        persist().then(enqueuePfpJobs);
+      },
+      onProgress: function (status) { scanStatus = status; },
+      shouldCancel: function () { return scanCancelRequested; }
+    }
+  }).then(function (status) {
+    scanStatus = status;
+    updateBadge();
+    persist().then(enqueuePfpJobs);
+  }).catch(function (error) {
+    if (scanStatus) {
+      scanStatus.running = false;
+      scanStatus.currentUser = null;
+      scanStatus.finishedAt = new Date().toISOString();
+      scanStatus.errors = scanStatus.errors || [];
+      scanStatus.errors.push({
+        username: '',
+        message: error && error.message ? error.message : String(error)
+      });
+    }
+    persist();
+  });
+
+  return statusWithRoute(null);
 }
 
 function updateBadge() {
@@ -203,7 +293,7 @@ function onBeforeRequest(details) {
   if (state.settings[ctx.service] === false) return {};
   if (ctx.kind !== 'profile' && ctx.relation &&
       !SFGStore.relationAllowed(state.settings, ctx.relation)) {
-    return {}; // --source filter: this relation is not being captured
+    return {}; // this connection type is not being collected
   }
 
   var filter;
@@ -321,6 +411,21 @@ browser.runtime.onMessage.addListener(function (message, sender) {
     return statusWithRoute(message.tabId);
   }
 
+  if (message.type === 'startScan') {
+    return startApiScan(message.settings);
+  }
+
+  if (message.type === 'cancelScan') {
+    scanCancelRequested = true;
+    return statusWithRoute(message.tabId);
+  }
+
+  if (message.type === 'saveScanSettings') {
+    state.scan_settings = SFGApi.normalizeScanSettings(message.settings);
+    persist();
+    return statusWithRoute(message.tabId);
+  }
+
   if (message.type === 'exportCapture') {
     return Promise.resolve(SFGStore.exportCapture(state, undefined, pfps));
   }
@@ -335,22 +440,36 @@ browser.runtime.onMessage.addListener(function (message, sender) {
 
   if (message.type === 'setSettings') {
     var incoming = message.settings || {};
-    if (CAPTURE_SOURCES.indexOf(incoming.source) !== -1) {
-      state.settings.source = incoming.source;
+    if (['all', 'following', 'followers', 'friends']
+        .indexOf(incoming.connectionsToCollect) !== -1) {
+      state.settings.connectionsToCollect = incoming.connectionsToCollect;
     }
-    if (incoming.force !== undefined) state.settings.force = !!incoming.force;
-    if (incoming.nopfp !== undefined) state.settings.nopfp = !!incoming.nopfp;
-    if (incoming.limit !== undefined) {
-      state.settings.limit = Math.max(0, parseInt(incoming.limit, 10) || 0);
+    if (incoming.ignorePeopleLimitAndRedownloadProfilePictures !== undefined) {
+      state.settings.ignorePeopleLimitAndRedownloadProfilePictures =
+        !!incoming.ignorePeopleLimitAndRedownloadProfilePictures;
+    }
+    if (incoming.saveProfilePictures !== undefined) {
+      state.settings.saveProfilePictures = !!incoming.saveProfilePictures;
+    }
+    if (incoming.maximumPeopleStored !== undefined) {
+      state.settings.maximumPeopleStored = Math.max(
+        0, parseInt(incoming.maximumPeopleStored, 10) || 0);
     }
     persist().then(enqueuePfpJobs);
     return statusWithRoute(message.tabId);
   }
 
   if (message.type === 'clearData') {
+    if (scanStatus && scanStatus.running) {
+      return Promise.reject(
+        new Error('Stop the running scan before clearing data'));
+    }
     var settings = state.settings;
+    var scanSettings = state.scan_settings;
     state = SFGStore.createState();
     state.settings = settings;
+    state.scan_settings = scanSettings;
+    scanStatus = null;
     pfps = {};
     updateBadge();
     return persist().then(persistPfps).then(function () {

@@ -1,7 +1,9 @@
-"""Import a capture.json exported by the passive Firefox extension.
+"""Import a capture.json exported by the Firefox extension.
 
-The extension (see extension/README.md) only records friends/followers/
-following lists the user browsed manually. This tool merges such an export
+The extension (see extension/README.md) scans Bluesky/Mastodon through
+their public APIs and passively records Facebook/Instagram/X/TikTok
+friends/followers/following lists the user browsed manually. This tool
+merges such an export
 into the project's existing database format:
 
     user_data/Databases/<database>/users_db.json
@@ -25,7 +27,7 @@ Merge rules:
 
 Profile pictures saved by the extension (capture["profile_pics"]) are
 written into the database's images/ folder as <username>.png (the same
-name scan.py/database.py use), unless --nopfp is given.
+name database.py uses), unless --no-profile-pictures is given.
 
 No external dependencies.
 """
@@ -77,7 +79,7 @@ def database_folder(user_data_dir, database):
 
 
 def ensure_database(user_data_dir, database, service):
-    """Create folders/service.txt like scan.py; refuse service mismatches."""
+    """Create the database folders and service.txt; refuse service mismatches."""
     folder = database_folder(user_data_dir, database)
     os.makedirs(os.path.join(folder, shared.db_images_folder), exist_ok=True)
     service_file = os.path.join(folder, "service.txt")
@@ -203,7 +205,7 @@ def save_profile_pictures(capture, folder, service, dry_run=False):
     """Write capture['profile_pics'] for one service into folder/images/.
 
     File naming follows shared.get_user_pfp_path(): <username>.png,
-    regardless of the actual image encoding (same as the scan drivers).
+    regardless of the actual image encoding.
     Returns a report dict.
     """
     report = {"pfps_saved": 0, "pfps_skipped": 0}
@@ -275,18 +277,19 @@ def import_capture(capture_path, database, only_service=None,
 
 def main(argv=None):
     parser = argparse.ArgumentParser(
-        description="Import capture.json from the passive Firefox extension "
+        description="Import capture.json from the Firefox extension "
                     "into a social-friends-graph database.")
     parser.add_argument("capture", help="path to capture.json exported by the extension")
     parser.add_argument("--database", "-d", default="capture",
                         help="database name (default: capture). Multi-service captures "
                              "without --service use <database>-<service> per service.")
     parser.add_argument("--service", "-s",
-                        help="import only this service (facebook, instagram, x, tiktok) "
+                        help="import only this service (facebook, instagram, x, tiktok, bluesky, mastodon) "
                              "into exactly --database")
     parser.add_argument("--user-data-dir", default=shared.user_data_folder,
                         help="user data folder (default: %(default)s)")
-    parser.add_argument("--nopfp", action="store_true",
+    parser.add_argument("--no-profile-pictures", "--nopfp", dest="nopfp",
+                        action="store_true",
                         help="do not save profile pictures from the capture")
     parser.add_argument("--dry-run", action="store_true",
                         help="report what would be imported without writing")

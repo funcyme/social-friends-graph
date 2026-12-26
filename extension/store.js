@@ -21,33 +21,77 @@
   'use strict';
 
   // Keep in sync with extension/registry.js (asserted by tests).
-  var SERVICES = ['facebook', 'instagram', 'x', 'tiktok'];
+  var SERVICES = ['facebook', 'instagram', 'x', 'tiktok', 'bluesky', 'mastodon'];
   var MAX_RECENT = 20;
 
-  // Capture settings mirror scan.py's flags:
-  //   source: 'all' | 'following' | 'followers' | 'friends'
-  //           (which relations to capture; 'friends' includes mutual_friends)
-  //   force:  --force: ignore the limit and re-download profile pictures
-  //   nopfp:  --nopfp: do not download/save profile pictures
-  //   limit:  --limit: max number of people to store (0 = unlimited)
+  // Settings use normal, descriptive names in the popup and in storage:
+  //   connectionsToCollect: 'all' | 'following' | 'followers' | 'friends'
+  //     (which relations passive capture records; 'friends' includes
+  //     mutual-friends lists)
+  //   ignorePeopleLimitAndRedownloadProfilePictures: bypass the people
+  //     limit below and download already-saved profile pictures again
+  //   saveProfilePictures: download and save profile pictures
+  //   maximumPeopleStored: maximum number of people to store (0 = no limit)
   function defaultSettings() {
     return {
       facebook: true, instagram: true, x: true, tiktok: true,
-      source: 'all', force: false, nopfp: false, limit: 0
+      bluesky: true, mastodon: true,
+      connectionsToCollect: 'all',
+      ignorePeopleLimitAndRedownloadProfilePictures: false,
+      saveProfilePictures: true,
+      maximumPeopleStored: 0
     };
   }
 
+  // Older saved settings used command-line argument names. Translate them
+  // once when loading so nobody loses their choices.
+  function normalizeSettings(saved) {
+    var settings = Object.assign(defaultSettings(), saved || {});
+    if (saved) {
+      if (saved.connectionsToCollect === undefined && saved.source !== undefined) {
+        settings.connectionsToCollect = saved.source;
+      }
+      if (saved.ignorePeopleLimitAndRedownloadProfilePictures === undefined &&
+          saved.force !== undefined) {
+        settings.ignorePeopleLimitAndRedownloadProfilePictures = !!saved.force;
+      }
+      if (saved.saveProfilePictures === undefined && saved.nopfp !== undefined) {
+        settings.saveProfilePictures = !saved.nopfp;
+      }
+      if (saved.maximumPeopleStored === undefined && saved.limit !== undefined) {
+        settings.maximumPeopleStored = saved.limit;
+      }
+    }
+    delete settings.source;
+    delete settings.force;
+    delete settings.nopfp;
+    delete settings.limit;
+    if (['all', 'following', 'followers', 'friends']
+        .indexOf(settings.connectionsToCollect) === -1) {
+      settings.connectionsToCollect = 'all';
+    }
+    settings.ignorePeopleLimitAndRedownloadProfilePictures =
+      !!settings.ignorePeopleLimitAndRedownloadProfilePictures;
+    settings.saveProfilePictures = settings.saveProfilePictures !== false;
+    settings.maximumPeopleStored = Math.max(
+      0, parseInt(settings.maximumPeopleStored, 10) || 0);
+    return settings;
+  }
+
   function relationAllowed(settings, relation) {
-    var source = (settings && settings.source) || 'all';
-    if (source === 'all') return true;
-    if (source === 'friends') return relation === 'friends' || relation === 'mutual_friends';
-    return relation === source;
+    var connections = (settings && settings.connectionsToCollect) || 'all';
+    if (connections === 'all') return true;
+    if (connections === 'friends') {
+      return relation === 'friends' || relation === 'mutual_friends';
+    }
+    return relation === connections;
   }
 
   function createState() {
     return {
       version: 1,
       settings: defaultSettings(),
+      scan_settings: null, // filled from api.js defaults by background.js
       nodes: {},   // key -> node
       lists: {},   // key -> list
       diagnostics: {
@@ -57,8 +101,8 @@
         parse_errors: 0,
         oversized_payloads: 0,
         ignored_disabled_service: 0,
-        ignored_source_filter: 0,
-        limit_skipped_users: 0,
+        ignored_connections_filter: 0,
+        people_limit_skipped_users: 0,
         pfp_saved: 0,
         pfp_errors: 0
       },
@@ -108,9 +152,12 @@
   }
 
   function remainingCapacity(state) {
-    var limit = state.settings.limit || 0;
-    if (!limit || state.settings.force) return Infinity;
-    return Math.max(0, limit - Object.keys(state.nodes).length);
+    var maximum = state.settings.maximumPeopleStored || 0;
+    if (!maximum ||
+        state.settings.ignorePeopleLimitAndRedownloadProfilePictures) {
+      return Infinity;
+    }
+    return Math.max(0, maximum - Object.keys(state.nodes).length);
   }
 
   function applyObservation(state, obs) {
@@ -119,12 +166,16 @@
       state.diagnostics.ignored_disabled_service += 1;
       return null;
     }
-    if (!relationAllowed(state.settings, obs.relation)) {
-      state.diagnostics.ignored_source_filter += 1;
+    // The connections filter is for passive capture. An API scan has its
+    // own "Connections to collect" choice, made when the scan starts.
+    if (obs.source !== 'api' &&
+        !relationAllowed(state.settings, obs.relation)) {
+      state.diagnostics.ignored_connections_filter += 1;
       return null;
     }
-    // --limit: never store more than `limit` people (owner included);
-    // --force bypasses the cap. Skipped users are counted, not stored.
+    // Never store more than the maximum number of people (owner included),
+    // unless the user chose to ignore that limit. Skipped people are
+    // counted in diagnostics, not stored.
     var capacity = remainingCapacity(state);
     var accepted = obs.users;
     if (capacity !== Infinity) {
@@ -132,7 +183,7 @@
         !state.nodes[userKey(obs.service, obs.owner)];
       var room = Math.max(0, capacity - (ownerIsNew ? 1 : 0));
       if (accepted.length > room) {
-        state.diagnostics.limit_skipped_users += accepted.length - room;
+        state.diagnostics.people_limit_skipped_users += accepted.length - room;
         accepted = accepted.slice(0, room);
         obs = Object.assign({}, obs, { users: accepted });
       }
@@ -223,7 +274,7 @@
     var now = profile.captured_at || new Date().toISOString();
     var pKey = userKey(profile.service, profile.user);
     if (pKey && !state.nodes[pKey] && remainingCapacity(state) < 1) {
-      state.diagnostics.limit_skipped_users += 1;
+      state.diagnostics.people_limit_skipped_users += 1;
       return null;
     }
     upsertNode(state, profile.service, profile.user, now);
@@ -246,17 +297,20 @@
 
   /* Profile pictures still to download: every node with an https picture
    * URL that is not already saved under the same URL — or all of them when
-   * forced (--force re-downloads). Empty when --nopfp is set. */
+   * the user chose to download profile pictures again. Empty when saving
+   * profile pictures is turned off. */
   function collectPfpJobs(state, pfps, options) {
     var settings = state.settings || {};
-    if (settings.nopfp) return [];
-    var force = options && options.force !== undefined ? options.force : !!settings.force;
+    if (settings.saveProfilePictures === false) return [];
+    var downloadAgain = options && options.downloadAgain !== undefined
+      ? options.downloadAgain
+      : !!settings.ignorePeopleLimitAndRedownloadProfilePictures;
     var have = pfps || {};
     return Object.keys(state.nodes).sort().filter(function (key) {
       var node = state.nodes[key];
       var url = node.profile_pic_url;
       if (!url || url.indexOf('https://') !== 0) return false;
-      if (force) return true;
+      if (downloadAgain) return true;
       var saved = have[key];
       return !saved || saved.url !== url;
     }).map(function (key) {
@@ -318,6 +372,7 @@
       complete_lists: lists.filter(function (l) { return l.status === 'complete'; }).length,
       partial_lists: lists.filter(function (l) { return l.status !== 'complete'; }).length,
       settings: Object.assign({}, state.settings),
+      scan_settings: state.scan_settings ? Object.assign({}, state.scan_settings) : null,
       diagnostics: Object.assign({}, state.diagnostics),
       recent: state.recent.slice(0, 10),
       list_summaries: lists
@@ -340,6 +395,7 @@
   return {
     SERVICES: SERVICES,
     defaultSettings: defaultSettings,
+    normalizeSettings: normalizeSettings,
     relationAllowed: relationAllowed,
     createState: createState,
     userKey: userKey,

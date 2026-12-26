@@ -1,15 +1,27 @@
-# Passive capture extension (Firefox prototype)
+# Browser extension: all scanning happens here
 
-An alternative to Selenium scraping for closed platforms (Facebook,
-Instagram, X, TikTok): **the extension automates nothing.** It never
-clicks, scrolls, navigates, or sends list requests. You browse friends /
-followers / following lists yourself, exactly as you normally would, and
-the extension quietly records the JSON responses the page itself already
-fetched while you were looking at the list. On Facebook and TikTok it
-also records the profile links already visible in the list section,
-because they server-render the first chunk of cards and no JSON response
-exists for them. No CSS classes, no calibration, no stored cookies or
-sessions.
+Bluesky and Mastodon have public APIs, so they are scanned directly from
+the popup: enter usernames, choose the settings in normal language
+(**Usernames to scan**, **Connections to collect**, **How deep to scan**,
+**Maximum people to scan**, **People to skip**, and so on), then press
+**Start scan**. Requests are sent only after that click, pagination is
+followed to the end, and complete lists already collected are reused
+unless you choose to scan people again. A custom Mastodon server can be
+entered; Firefox will ask for access to that server when the scan starts.
+
+Facebook, Instagram, X and TikTok have no suitable public API for this,
+so they are collected passively: **the extension automates nothing
+there.** It never clicks, scrolls, navigates, or sends list requests to
+those sites. You browse friends / followers / following lists yourself,
+exactly as you normally would, and the extension quietly records the JSON
+responses the page itself already fetched while you were looking at the
+list. On Facebook and TikTok it also records the profile links already
+visible in the list section, because they server-render the first chunk
+of cards and no JSON response exists for them. No CSS classes, no
+calibration, no stored cookies or sessions.
+
+Python no longer scans anything. It only imports `capture.json` into a
+database and generates the Obsidian graph.
 
 ## Code layout: one module per service
 
@@ -25,6 +37,7 @@ plumbing and the registry sit next to it in the `extension/` root:
 | `services/tiktok.js` | TikTok (list API, profile API + server-rendered profile/fallback cards) |
 | `shared.js` | Service-independent plumbing (tolerant JSON walk, user normalisation) |
 | `registry.js` | Dispatches routes/requests/responses to the right module; also exposes the historical `SFGParsers` API |
+| `api.js` | Bluesky/Mastodon public-API scanning (pagination, breadth-first depth, progress/cancel) |
 
 `background.js` (storage, response filtering, requests), `content.js`
 (route reporting + DOM extraction plumbing), `popup.*` and `store.js`
@@ -33,35 +46,49 @@ the registry. To add a service: drop a new `services/<name>.js`
 implementing the registry contract, register it in `registry.js` and
 add the file to the script lists in `manifest.json`.
 
-## Capture settings (like `scan.py`)
+## Settings
 
-The popup mirrors `scan.py`'s flags:
+Settings have normal names, not command-line argument names.
 
-- **Source** — `all` / `following` / `followers` / `friends`: capture
-  only that relation (`friends` includes mutual-friends lists). The
-  background script does not even touch responses for other relations.
-- **--force** — ignore the limit and re-download profile pictures that
-  are already saved.
-- **--nopfp** — do not download/save profile pictures (URLs are still
-  recorded).
-- **Limit** — maximum number of people stored in the database
-  (`0` = unlimited); people beyond it are counted in the diagnostics
-  (`over limit`) instead of stored.
+API scan settings:
+
+- **Service**, **Usernames to scan** and, for Mastodon, **Mastodon
+  server**.
+- **Connections to collect** — people they follow, people who follow
+  them, or both.
+- **How deep to scan** — 1 scans only the starting people; 2 also scans
+  the people found in their lists, and so on.
+- **Maximum people to scan**, **People to skip**, **Scan people again
+  even if their lists are already complete**, **Stop scanning when an
+  error occurs**, and **Delay between requests**.
+
+Collection settings:
+
+- **Connections to collect passively** — all connections, people they
+  follow, people who follow them, or friends and mutual friends. This
+  applies to Facebook/Instagram/X/TikTok lists you browse; responses for
+  other connection types are not touched.
+- **Ignore the maximum below and download profile pictures again**.
+- **Save profile pictures** — turn this off to keep only picture links.
+- **Maximum people stored** — `0` means no limit; people beyond it are
+  counted in the diagnostics instead of stored.
+
+Older saved settings that used argument-style names are migrated
+automatically when the extension loads.
 
 ## Profile pictures + database size
 
-Unless --nopfp is set, the extension downloads each captured
-`profile_pic_url` once (no credentials, 2 MB cap per picture) and stores
-it next to the captured data in local storage. Pictures travel inside
-`capture.json` (`profile_pics`) and `import_capture.py` writes them to
-the database's `images/<username>.png`, like `scan.py` does (its own
-`--nopfp` skips them there too).
+Unless **Save profile pictures** is turned off, the extension downloads
+each collected profile-picture URL once (no credentials, 2 MB cap per
+picture) and stores it next to the collected data in local storage.
+Pictures travel inside `capture.json` (`profile_pics`) and
+`import_capture.py` writes them to the database's
+`images/<username>.png`.
 
 The popup shows the size of the built database — total bytes in local
 storage (people/lists data + profile pictures), broken down by part.
 
-Tests (no dependencies): `node --test "extension/tests/*.test.js"` and
-`python3 -m unittest tests.test_pfp_import`.
+Tests (no dependencies): `node --test "extension/tests/*.test.js"`.
 
 ## Install (temporary, for development)
 
@@ -86,46 +113,62 @@ Firefox only for now: reading response bodies uses Firefox's
 
 ## Use
 
-1. Log in to Facebook / Instagram / X / TikTok in Firefox as yourself.
+### Bluesky / Mastodon API scan
+
+1. Click the extension icon, choose the service, enter usernames and
+   press **Start scan**. The scan continues in the background if the
+   popup closes; reopen it to see progress or press **Stop scan**.
+2. Every finished list is saved immediately.
+
+### Facebook / Instagram / X / TikTok passive capture
+
+1. Log in to the service in Firefox as yourself.
 2. Open someone's friends / followers / following list and **scroll it to
    the very end**. The popup shows progress per list
    (`complete` / `partial`, captured vs. expected count when known).
 3. Repeat for other profiles — the graph grows from what you actually visit.
-4. Click the extension icon → **Export capture.json**. The export opens in
+
+### Export and import
+
+1. Click the extension icon → **Export capture.json**. The export opens in
    a tab (a download started from the popup dies with the popup) and saves
    `capture.json`.
-5. Import it into a project database:
+2. Import it into a project database:
 
    ```sh
    python3 import_capture.py capture.json --database mygraph
    python3 database.py mygraph --generate   # Obsidian graph, as before
    ```
 
-   A capture with several services is split into `mygraph-facebook`,
-   `mygraph-instagram`, `mygraph-x`, `mygraph-tiktok` databases (project
-   databases are per-service), or use `--service instagram` to import one
-   service into exactly the named database. See
-   `python3 import_capture.py --help` (--nopfp skips profile pictures).
+   A capture with several services is split into `mygraph-bluesky`,
+   `mygraph-mastodon`, `mygraph-facebook`, and so on (project databases
+   are per-service), or use `--service bluesky` to import one service into
+   exactly the named database. See `python3 import_capture.py --help`
+   (`--no-profile-pictures` skips profile pictures).
 
-A list is `complete` only if it was seen from its first page to a page with
-no next page, in one uninterrupted scroll. Partial lists only ever *add*
+A list is `complete` only if it was downloaded through an API to the
+last page, or seen from its first page to a page with no next page in one
+uninterrupted scroll. Partial lists only ever *add*
 connections on import; complete lists replace the previous list, so removed
 connections disappear.
 
 ## Privacy / data minimisation
 
+- Bluesky/Mastodon API requests are sent only after you press **Start
+  scan**, to the public Bluesky API or the Mastodon server you selected.
+  No account, token or API key is used.
 - Only a whitelist of list/profile endpoints on `facebook.com`,
-  `instagram.com`, `x.com`/`twitter.com`, `tiktok.com` is observed; every
-  other request is left completely untouched.
+  `instagram.com`, `x.com`/`twitter.com`, `tiktok.com` is observed
+  passively; every other request is left completely untouched.
 - Response bytes are passed to the page unchanged; the extension parses a
   copy and **discards the raw payload immediately**. Tokens, cookies and
   headers are never read or stored. Exported `source_url_pattern` values
   contain no query strings.
-- Captured people/lists live only in the extension's local storage
-  (`browser.storage.local`) until you export or clear them. The one
-  request the extension sends itself is downloading a captured profile
-  picture URL from its CDN (no credentials; disable with --nopfp).
-  Per-service capture can be paused in the popup.
+- Collected people/lists live only in the extension's local storage
+  (`browser.storage.local`) until you export or clear them. Apart from
+  API scans you start, the only requests the extension sends itself are
+  profile-picture downloads from their CDNs (no credentials; disable with
+  **Save profile pictures**). Collection can be paused per service.
 
 ## Honest limitations
 
@@ -133,7 +176,9 @@ connections disappear.
   or X's terms, which restrict automated *collection* of data outside their
   official APIs regardless of who clicks. The practical difference is that
   the extension generates zero traffic beyond your own browsing — but the
-  decision and the account risk are yours.
+  decision and the account risk are yours. Bluesky/Mastodon scans use
+  their public APIs, so keep depth, maximum people and request delay
+  reasonable.
 - **Coverage is what you visit.** Lists you never open are not in the
   graph, and other people's privacy settings decide what you can see.
   Partial lists are labelled partial; do not read them as complete.

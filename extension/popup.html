@@ -2,14 +2,15 @@
 <html lang="en">
 <head>
   <meta charset="utf-8">
-  <title>social-friends-graph capture</title>
+  <title>social-friends-graph</title>
   <link rel="stylesheet" href="popup.css">
 </head>
 <body>
-  <h1>Friends graph capture</h1>
+  <h1>Friends graph</h1>
   <p class="hint">
-    Passive: open a friends / followers / following list yourself and scroll
-    it to the end. Nothing is clicked or fetched for you.
+    Facebook, Instagram, X and TikTok are collected passively from lists
+    you open and scroll yourself. Bluesky and Mastodon are scanned through
+    their public APIs when you press Start scan.
   </p>
 
   <section id="summary" class="summary">Loading…</section>
@@ -21,38 +22,118 @@
   </p>
 
   <section>
-    <h2>Capture per service</h2>
+    <h2>Scan Bluesky or Mastodon</h2>
+
+    <label class="field">
+      <span>Service</span>
+      <select id="scan-service">
+        <option value="bluesky">Bluesky</option>
+        <option value="mastodon">Mastodon</option>
+      </select>
+    </label>
+
+    <label class="field">
+      <span>Usernames to scan</span>
+      <input id="scan-usernames" type="text"
+             placeholder="alice.bsky.social bob.bsky.social">
+      <small>Separate several usernames with spaces.</small>
+    </label>
+
+    <label class="field" id="mastodon-server-field">
+      <span>Mastodon server</span>
+      <input id="scan-mastodon-server" type="text" placeholder="mastodon.social">
+      <small>The server whose public API should be used.</small>
+    </label>
+
+    <label class="field">
+      <span>Connections to collect</span>
+      <select id="scan-connections">
+        <option value="both">People they follow and people who follow them</option>
+        <option value="following">People they follow</option>
+        <option value="followers">People who follow them</option>
+      </select>
+    </label>
+
+    <div class="field-row">
+      <label class="field">
+        <span>How deep to scan</span>
+        <input id="scan-depth" type="number" min="1" max="10" step="1">
+        <small>1 = only the starting people. 2 = also their connections.</small>
+      </label>
+
+      <label class="field">
+        <span>Maximum people to scan</span>
+        <input id="scan-maximum-people" type="number" min="0" step="1">
+        <small>0 means no limit.</small>
+      </label>
+    </div>
+
+    <label class="field">
+      <span>People to skip</span>
+      <input id="scan-people-to-skip" type="text" placeholder="username1 username2">
+      <small>These people will not be scanned.</small>
+    </label>
+
+    <label class="check">
+      <input type="checkbox" id="scan-rescan">
+      Scan people again even if their lists are already complete
+    </label>
+    <label class="check">
+      <input type="checkbox" id="scan-stop-on-errors">
+      Stop scanning when an error occurs
+    </label>
+
+    <label class="field">
+      <span>Delay between requests (milliseconds)</span>
+      <input id="scan-request-delay" type="number" min="0" step="50">
+    </label>
+
+    <div class="actions">
+      <button id="start-scan" type="button">Start scan</button>
+      <button id="stop-scan" type="button" disabled>Stop scan</button>
+    </div>
+    <p id="scan-status" class="message" role="status"></p>
+  </section>
+
+  <section>
+    <h2>Collect data from</h2>
     <label><input type="checkbox" id="toggle-facebook"> Facebook</label>
     <label><input type="checkbox" id="toggle-instagram"> Instagram</label>
     <label><input type="checkbox" id="toggle-x"> X</label>
     <label><input type="checkbox" id="toggle-tiktok"> TikTok</label>
+    <label><input type="checkbox" id="toggle-bluesky"> Bluesky</label>
+    <label><input type="checkbox" id="toggle-mastodon"> Mastodon</label>
   </section>
 
   <section>
-    <h2>Capture settings (like scan.py)</h2>
-    <p>
-      <label>Source
-        <select id="setting-source">
-          <option value="all">all</option>
-          <option value="following">following</option>
-          <option value="followers">followers</option>
-          <option value="friends">friends</option>
-        </select>
-      </label>
-    </p>
-    <p>
-      <label title="--force: ignore the limit and re-download profile pictures">
-        <input type="checkbox" id="setting-force"> --force
-      </label>
-      <label title="--nopfp: do not save profile pictures">
-        <input type="checkbox" id="setting-nopfp"> --nopfp
-      </label>
-    </p>
-    <p>
-      <label title="--limit: max people to store (0 = unlimited)">Limit
-        <input type="number" id="setting-limit" min="0" step="1" value="0">
-      </label>
-    </p>
+    <h2>Collection settings</h2>
+
+    <label class="field">
+      <span>Connections to collect passively</span>
+      <select id="setting-connections">
+        <option value="all">All connections</option>
+        <option value="following">People they follow</option>
+        <option value="followers">People who follow them</option>
+        <option value="friends">Friends and mutual friends</option>
+      </select>
+      <small>Applies to Facebook, Instagram, X and TikTok lists you browse.</small>
+    </label>
+
+    <label class="check">
+      <input type="checkbox" id="setting-ignore-limit-redownload">
+      Ignore the maximum below and download profile pictures again
+    </label>
+    <label class="check">
+      <input type="checkbox" id="setting-save-profile-pictures">
+      Save profile pictures
+    </label>
+
+    <label class="field">
+      <span>Maximum people stored</span>
+      <input type="number" id="setting-maximum-people-stored"
+             min="0" step="1" value="0">
+      <small>0 means no limit.</small>
+    </label>
   </section>
 
   <section>
@@ -69,7 +150,7 @@
 
   <div class="actions">
     <button id="export" type="button">Export capture.json</button>
-    <button id="clear" type="button" class="danger">Clear captured data</button>
+    <button id="clear" type="button" class="danger">Clear collected data</button>
   </div>
   <p id="message" class="message" role="status"></p>
 

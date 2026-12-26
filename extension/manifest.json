@@ -12,6 +12,7 @@
       "services/tiktok.js",
       "registry.js",
       "store.js",
+      "api.js",
       "background.js"
     ]
   },
@@ -45,7 +46,7 @@
       "run_at": "document_start"
     }
   ],
-  "description": "Passive capture of friends/followers/following lists you browse yourself, for the social-friends-graph project. It never clicks, scrolls, navigates or sends list requests; it only downloads captured profile pictures.",
+  "description": "Friends graph scanning in the browser: passive capture of Facebook/Instagram/X/TikTok lists you browse yourself, plus Bluesky/Mastodon scans through their public APIs when you start them.",
   "host_permissions": [
     "*://*.facebook.com/*",
     "*://*.instagram.com/*",
@@ -60,7 +61,11 @@
     "*://*.twimg.com/*",
     "*://*.tiktokcdn.com/*",
     "*://*.tiktokcdn-us.com/*",
-    "*://*.ibyteimg.com/*"
+    "*://*.ibyteimg.com/*",
+    "https://public.api.bsky.app/*",
+    "https://cdn.bsky.app/*",
+    "https://mastodon.social/*",
+    "https://files.mastodon.social/*"
   ],
   "manifest_version": 3,
   "name": "social-friends-graph capture",
@@ -71,5 +76,8 @@
     "webRequestFilterResponse",
     "storage"
   ],
-  "version": "0.2.0"
+  "version": "0.3.0",
+  "optional_host_permissions": [
+    "https://*/*"
+  ]
 }
