@@ -23,10 +23,15 @@ Merge rules:
 - "mutual_friends" is always additive into "friends" (a complete mutual
   list is not a complete friends list).
 
+Profile pictures saved by the extension (capture["profile_pics"]) are
+written into the database's images/ folder as <username>.png (the same
+name scan.py/database.py use), unless --nopfp is given.
+
 No external dependencies.
 """
 
 import argparse
+import base64
 import copy
 import json
 import os
@@ -183,8 +188,63 @@ def plan_databases(capture, database, only_service=None):
     }
 
 
+def node_key(service, user):
+    """Node key used by the extension for a user ('<service>:id:<id>' etc.)."""
+    if not isinstance(user, dict):
+        return None
+    if user.get("id"):
+        return f"{service}:id:{user['id']}"
+    if user.get("username"):
+        return f"{service}:name:{str(user['username']).lower()}"
+    return None
+
+
+def save_profile_pictures(capture, folder, service, dry_run=False):
+    """Write capture['profile_pics'] for one service into folder/images/.
+
+    File naming follows shared.get_user_pfp_path(): <username>.png,
+    regardless of the actual image encoding (same as the scan drivers).
+    Returns a report dict.
+    """
+    report = {"pfps_saved": 0, "pfps_skipped": 0}
+    pics = capture.get("profile_pics") or {}
+    if not isinstance(pics, dict):
+        return report
+    by_key = {}
+    for user in capture.get("nodes") or []:
+        if isinstance(user, dict) and user.get("service") == service:
+            key = node_key(service, user)
+            if key:
+                by_key[key] = user
+    images_folder = os.path.join(folder, shared.db_images_folder)
+    for key, pic in pics.items():
+        user = by_key.get(key)
+        username = user_key(user) if user else None
+        data_url = pic.get("data_url") if isinstance(pic, dict) else None
+        if not username or not data_url or "," not in data_url:
+            report["pfps_skipped"] += 1
+            continue
+        try:
+            raw = base64.b64decode(data_url.split(",", 1)[1], validate=True)
+        except Exception:
+            report["pfps_skipped"] += 1
+            continue
+        if not raw:
+            report["pfps_skipped"] += 1
+            continue
+        report["pfps_saved"] += 1
+        if not dry_run:
+            os.makedirs(images_folder, exist_ok=True)
+            path = os.path.join(
+                images_folder, shared.format_file_name(str(username)) + ".png")
+            with open(path, "wb") as file:
+                file.write(raw)
+    return report
+
+
 def import_capture(capture_path, database, only_service=None,
-                   user_data_dir=shared.user_data_folder, dry_run=False):
+                   user_data_dir=shared.user_data_folder, dry_run=False,
+                   nopfp=False):
     capture = load_capture(capture_path)
     plan = plan_databases(capture, database, only_service)
     if not plan:
@@ -202,6 +262,11 @@ def import_capture(capture_path, database, only_service=None,
             users_db = load_users_db(folder)
         report = import_lists(users_db, lists)
         report["database"] = db_name
+        if nopfp:
+            report.update({"pfps_saved": 0, "pfps_skipped": 0})
+        else:
+            report.update(save_profile_pictures(
+                capture, folder, service, dry_run=dry_run))
         if not dry_run:
             save_users_db(folder, users_db)
         reports[service] = report
@@ -217,10 +282,12 @@ def main(argv=None):
                         help="database name (default: capture). Multi-service captures "
                              "without --service use <database>-<service> per service.")
     parser.add_argument("--service", "-s",
-                        help="import only this service (facebook, instagram, x) "
+                        help="import only this service (facebook, instagram, x, tiktok) "
                              "into exactly --database")
     parser.add_argument("--user-data-dir", default=shared.user_data_folder,
                         help="user data folder (default: %(default)s)")
+    parser.add_argument("--nopfp", action="store_true",
+                        help="do not save profile pictures from the capture")
     parser.add_argument("--dry-run", action="store_true",
                         help="report what would be imported without writing")
     args = parser.parse_args(argv)
@@ -228,7 +295,8 @@ def main(argv=None):
     try:
         reports = import_capture(
             args.capture, args.database, only_service=args.service,
-            user_data_dir=args.user_data_dir, dry_run=args.dry_run)
+            user_data_dir=args.user_data_dir, dry_run=args.dry_run,
+            nopfp=args.nopfp)
     except (OSError, ValueError) as error:
         print(f"Error: {error}", file=sys.stderr)
         return 2
@@ -241,7 +309,8 @@ def main(argv=None):
             f"{report['lists_skipped']} skipped, "
             f"+{report['connections_added']} connections, "
             f"-{report['connections_removed']} removed, "
-            f"{report['users_skipped']} users skipped"
+            f"{report['users_skipped']} users skipped, "
+            f"{report.get('pfps_saved', 0)} profile pictures saved"
         )
         for reason in report["skip_reasons"]:
             print(f"  {reason}")

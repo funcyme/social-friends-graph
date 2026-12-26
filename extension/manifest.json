@@ -5,7 +5,12 @@
   },
   "background": {
     "scripts": [
-      "parsers.js",
+      "shared.js",
+      "services/facebook.js",
+      "services/instagram.js",
+      "services/x.js",
+      "services/tiktok.js",
+      "registry.js",
       "store.js",
       "background.js"
     ]
@@ -19,6 +24,12 @@
   "content_scripts": [
     {
       "js": [
+        "shared.js",
+        "services/facebook.js",
+        "services/instagram.js",
+        "services/x.js",
+        "services/tiktok.js",
+        "registry.js",
         "content.js"
       ],
       "matches": [
@@ -27,19 +38,29 @@
         "*://x.com/*",
         "*://*.x.com/*",
         "*://twitter.com/*",
-        "*://*.twitter.com/*"
+        "*://*.twitter.com/*",
+        "*://*.tiktok.com/*",
+        "*://tiktok.com/*"
       ],
       "run_at": "document_start"
     }
   ],
-  "description": "Passive capture of friends/followers/following lists you browse yourself, for the social-friends-graph project. It never clicks, scrolls, navigates or sends requests.",
+  "description": "Passive capture of friends/followers/following lists you browse yourself, for the social-friends-graph project. It never clicks, scrolls, navigates or sends list requests; it only downloads captured profile pictures.",
   "host_permissions": [
     "*://*.facebook.com/*",
     "*://*.instagram.com/*",
     "*://x.com/*",
     "*://*.x.com/*",
     "*://twitter.com/*",
-    "*://*.twitter.com/*"
+    "*://*.twitter.com/*",
+    "*://*.tiktok.com/*",
+    "*://tiktok.com/*",
+    "*://*.fbcdn.net/*",
+    "*://*.cdninstagram.com/*",
+    "*://*.twimg.com/*",
+    "*://*.tiktokcdn.com/*",
+    "*://*.tiktokcdn-us.com/*",
+    "*://*.ibyteimg.com/*"
   ],
   "manifest_version": 3,
   "name": "social-friends-graph capture",
@@ -50,5 +71,5 @@
     "webRequestFilterResponse",
     "storage"
   ],
-  "version": "0.1.2"
+  "version": "0.2.0"
 }

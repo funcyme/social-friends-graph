@@ -10,6 +10,8 @@ h2 { font-size: 13px; margin: 14px 0 6px; }
 .hint { color: #555; margin: 0 0 10px; }
 .summary { font-weight: 600; }
 label { display: inline-block; margin-right: 12px; }
+select, input[type="number"] { font: inherit; margin-left: 4px; }
+input[type="number"] { width: 72px; }
 .items { list-style: none; margin: 0; padding: 0; }
 .items li { padding: 3px 0; border-bottom: 1px solid #eee; }
 .badge {

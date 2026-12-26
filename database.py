@@ -50,7 +50,10 @@ if args.generate:
         if not args.usernames:
             f_content += f'Display name: **{user_name}**\n'
         if os.path.exists(shared.get_user_pfp_path(args.database, user)):
-            f_content += f'Profile picture:\n![[{shared.get_user_pfp_path(args.database, user)}]]\n'
+            # Relative to the note (notes live in the database folder, next
+            # to images/), so the embed resolves whether the vault root is
+            # the project folder or the database folder itself.
+            f_content += f'Profile picture:\n![]({shared.db_images_folder}{shared.format_file_name(user)}.png)\n'
         f_content += '\n'
         for x in users_db_graph["users"][user]:
             if x in ["friends", "following"]:

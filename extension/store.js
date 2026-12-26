@@ -20,13 +20,34 @@
 })(typeof self !== 'undefined' ? self : this, function () {
   'use strict';
 
-  var SERVICES = ['facebook', 'instagram', 'x'];
+  // Keep in sync with extension/registry.js (asserted by tests).
+  var SERVICES = ['facebook', 'instagram', 'x', 'tiktok'];
   var MAX_RECENT = 20;
+
+  // Capture settings mirror scan.py's flags:
+  //   source: 'all' | 'following' | 'followers' | 'friends'
+  //           (which relations to capture; 'friends' includes mutual_friends)
+  //   force:  --force: ignore the limit and re-download profile pictures
+  //   nopfp:  --nopfp: do not download/save profile pictures
+  //   limit:  --limit: max number of people to store (0 = unlimited)
+  function defaultSettings() {
+    return {
+      facebook: true, instagram: true, x: true, tiktok: true,
+      source: 'all', force: false, nopfp: false, limit: 0
+    };
+  }
+
+  function relationAllowed(settings, relation) {
+    var source = (settings && settings.source) || 'all';
+    if (source === 'all') return true;
+    if (source === 'friends') return relation === 'friends' || relation === 'mutual_friends';
+    return relation === source;
+  }
 
   function createState() {
     return {
       version: 1,
-      settings: { facebook: true, instagram: true, x: true },
+      settings: defaultSettings(),
       nodes: {},   // key -> node
       lists: {},   // key -> list
       diagnostics: {
@@ -35,7 +56,11 @@
         unknown_shape: 0,
         parse_errors: 0,
         oversized_payloads: 0,
-        ignored_disabled_service: 0
+        ignored_disabled_service: 0,
+        ignored_source_filter: 0,
+        limit_skipped_users: 0,
+        pfp_saved: 0,
+        pfp_errors: 0
       },
       recent: []   // newest first, small summaries only (no raw payloads)
     };
@@ -82,15 +107,39 @@
     return service + '|' + relation + '|' + ownerKey;
   }
 
+  function remainingCapacity(state) {
+    var limit = state.settings.limit || 0;
+    if (!limit || state.settings.force) return Infinity;
+    return Math.max(0, limit - Object.keys(state.nodes).length);
+  }
+
   function applyObservation(state, obs) {
     if (!obs || obs.type !== 'list') return null;
     if (state.settings[obs.service] === false) {
       state.diagnostics.ignored_disabled_service += 1;
       return null;
     }
+    if (!relationAllowed(state.settings, obs.relation)) {
+      state.diagnostics.ignored_source_filter += 1;
+      return null;
+    }
+    // --limit: never store more than `limit` people (owner included);
+    // --force bypasses the cap. Skipped users are counted, not stored.
+    var capacity = remainingCapacity(state);
+    var accepted = obs.users;
+    if (capacity !== Infinity) {
+      var ownerIsNew = obs.owner && userKey(obs.service, obs.owner) &&
+        !state.nodes[userKey(obs.service, obs.owner)];
+      var room = Math.max(0, capacity - (ownerIsNew ? 1 : 0));
+      if (accepted.length > room) {
+        state.diagnostics.limit_skipped_users += accepted.length - room;
+        accepted = accepted.slice(0, room);
+        obs = Object.assign({}, obs, { users: accepted });
+      }
+    }
     var now = obs.captured_at || new Date().toISOString();
     upsertNode(state, obs.service, obs.owner, now);
-    obs.users.forEach(function (u) { upsertNode(state, obs.service, u, now); });
+    accepted.forEach(function (u) { upsertNode(state, obs.service, u, now); });
 
     var key = listKey(obs.service, obs.relation, obs.owner);
     var list = state.lists[key];
@@ -172,10 +221,15 @@
       return null;
     }
     var now = profile.captured_at || new Date().toISOString();
+    var pKey = userKey(profile.service, profile.user);
+    if (pKey && !state.nodes[pKey] && remainingCapacity(state) < 1) {
+      state.diagnostics.limit_skipped_users += 1;
+      return null;
+    }
     upsertNode(state, profile.service, profile.user, now);
     // Profile counts tell us how big the owner's lists should be.
     if (profile.counts) {
-      ['followers', 'following'].forEach(function (relation) {
+      ['followers', 'following', 'friends'].forEach(function (relation) {
         var count = profile.counts[relation];
         if (typeof count !== 'number') return;
         var key = listKey(profile.service, relation, profile.user);
@@ -190,11 +244,41 @@
     return Object.keys(usersByKey).sort().map(function (k) { return usersByKey[k]; });
   }
 
-  function exportCapture(state, exportedAt) {
+  /* Profile pictures still to download: every node with an https picture
+   * URL that is not already saved under the same URL — or all of them when
+   * forced (--force re-downloads). Empty when --nopfp is set. */
+  function collectPfpJobs(state, pfps, options) {
+    var settings = state.settings || {};
+    if (settings.nopfp) return [];
+    var force = options && options.force !== undefined ? options.force : !!settings.force;
+    var have = pfps || {};
+    return Object.keys(state.nodes).sort().filter(function (key) {
+      var node = state.nodes[key];
+      var url = node.profile_pic_url;
+      if (!url || url.indexOf('https://') !== 0) return false;
+      if (force) return true;
+      var saved = have[key];
+      return !saved || saved.url !== url;
+    }).map(function (key) {
+      return { key: key, url: state.nodes[key].profile_pic_url };
+    });
+  }
+
+  function pfpStats(pfps) {
+    var keys = Object.keys(pfps || {});
+    var bytes = 0;
+    keys.forEach(function (k) { bytes += (pfps[k] && pfps[k].bytes) || 0; });
+    return { count: keys.length, bytes: bytes };
+  }
+
+  function exportCapture(state, exportedAt, pfps) {
     return {
       schema_version: 1,
       generator: 'social-friends-graph passive extension',
       exported_at: exportedAt || new Date().toISOString(),
+      // Saved profile pictures, keyed by node key ("<service>:id:<id>" /
+      // "<service>:name:<username>"): {url, mime, bytes, data_url, fetched_at}
+      profile_pics: pfps || {},
       nodes: Object.keys(state.nodes).sort().map(function (k) { return state.nodes[k]; }),
       lists: Object.keys(state.lists).sort().map(function (k) {
         var list = state.lists[k];
@@ -215,9 +299,20 @@
     };
   }
 
+  function stateBytes(state) {
+    var json = JSON.stringify(state);
+    if (typeof TextEncoder !== 'undefined') {
+      return new TextEncoder().encode(json).length;
+    }
+    return json.length;
+  }
+
   function summarize(state) {
     var lists = Object.keys(state.lists).map(function (k) { return state.lists[k]; });
     return {
+      // Approximate size of the built database as stored (people+lists
+      // JSON, without profile-picture bytes — background.js adds those).
+      storage_bytes: stateBytes(state),
       nodes: Object.keys(state.nodes).length,
       lists: lists.length,
       complete_lists: lists.filter(function (l) { return l.status === 'complete'; }).length,
@@ -244,11 +339,15 @@
 
   return {
     SERVICES: SERVICES,
+    defaultSettings: defaultSettings,
+    relationAllowed: relationAllowed,
     createState: createState,
     userKey: userKey,
     listKey: listKey,
     applyObservation: applyObservation,
     applyProfile: applyProfile,
+    collectPfpJobs: collectPfpJobs,
+    pfpStats: pfpStats,
     exportCapture: exportCapture,
     summarize: summarize
   };

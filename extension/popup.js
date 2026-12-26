@@ -8,14 +8,33 @@ function text(tag, content) {
   return node;
 }
 
+function formatBytes(bytes) {
+  if (typeof bytes !== 'number' || isNaN(bytes)) return '?';
+  if (bytes < 1024) return bytes + ' B';
+  if (bytes < 1024 * 1024) return (bytes / 1024).toFixed(1) + ' KB';
+  return (bytes / (1024 * 1024)).toFixed(2) + ' MB';
+}
+
 function render(status) {
   el('summary').textContent =
     status.nodes + ' people · ' + status.lists + ' lists (' +
     status.complete_lists + ' complete, ' + status.partial_lists + ' partial)';
 
-  ['facebook', 'instagram', 'x'].forEach(function (service) {
+  var storage = status.storage || {};
+  el('storage-size').textContent =
+    'Database size: ' + formatBytes(storage.total_bytes) +
+    ' (data ' + formatBytes(storage.state_bytes) +
+    ', profile pictures ' + formatBytes(storage.pfp_bytes) +
+    ' in ' + (storage.pfp_count || 0) + ' files)';
+
+  ['facebook', 'instagram', 'x', 'tiktok'].forEach(function (service) {
     el('toggle-' + service).checked = status.settings[service] !== false;
   });
+
+  el('setting-source').value = status.settings.source || 'all';
+  el('setting-force').checked = !!status.settings.force;
+  el('setting-nopfp').checked = !!status.settings.nopfp;
+  el('setting-limit').value = status.settings.limit || 0;
 
   var route = status.current_route;
   el('current-page').textContent = route && route.relation
@@ -58,7 +77,23 @@ function render(status) {
     ' · profiles: ' + d.profiles_seen +
     ' · unknown payload shapes: ' + d.unknown_shape +
     ' · parse errors: ' + d.parse_errors +
-    ' · oversized skipped: ' + d.oversized_payloads;
+    ' · oversized skipped: ' + d.oversized_payloads +
+    ' · pictures saved: ' + (d.pfp_saved || 0) +
+    ' · picture errors: ' + (d.pfp_errors || 0) +
+    ' · source-filtered: ' + (d.ignored_source_filter || 0) +
+    ' · over limit: ' + (d.limit_skipped_users || 0);
+}
+
+function sendSettings() {
+  browser.runtime.sendMessage({
+    type: 'setSettings',
+    settings: {
+      source: el('setting-source').value,
+      force: el('setting-force').checked,
+      nopfp: el('setting-nopfp').checked,
+      limit: Math.max(0, parseInt(el('setting-limit').value, 10) || 0)
+    }
+  }).then(render);
 }
 
 function refresh() {
@@ -75,7 +110,7 @@ function refresh() {
     });
 }
 
-['facebook', 'instagram', 'x'].forEach(function (service) {
+['facebook', 'instagram', 'x', 'tiktok'].forEach(function (service) {
   el('toggle-' + service).addEventListener('change', function (event) {
     browser.runtime.sendMessage({
       type: 'setServiceEnabled',
@@ -84,6 +119,11 @@ function refresh() {
     }).then(render);
   });
 });
+
+['setting-source', 'setting-force', 'setting-nopfp'].forEach(function (id) {
+  el(id).addEventListener('change', sendSettings);
+});
+el('setting-limit').addEventListener('change', sendSettings);
 
 el('export').addEventListener('click', function () {
   // Export in a tab: a Blob URL created here dies when the popup closes
@@ -107,7 +147,8 @@ el('clear').addEventListener('click', function () {
 var HOST_ORIGINS = [
   '*://*.facebook.com/*', '*://*.instagram.com/*',
   '*://x.com/*', '*://*.x.com/*',
-  '*://twitter.com/*', '*://*.twitter.com/*'
+  '*://twitter.com/*', '*://*.twitter.com/*',
+  '*://*.tiktok.com/*', '*://tiktok.com/*'
 ];
 
 function checkHostAccess() {

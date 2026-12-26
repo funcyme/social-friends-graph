@@ -13,6 +13,7 @@
   </p>
 
   <section id="summary" class="summary">Loading…</section>
+  <p id="storage-size" class="hint"></p>
   <p id="current-page" class="hint"></p>
   <p id="host-warning" class="message" hidden>
     Site access is not granted, so nothing can be captured.
@@ -24,6 +25,34 @@
     <label><input type="checkbox" id="toggle-facebook"> Facebook</label>
     <label><input type="checkbox" id="toggle-instagram"> Instagram</label>
     <label><input type="checkbox" id="toggle-x"> X</label>
+    <label><input type="checkbox" id="toggle-tiktok"> TikTok</label>
+  </section>
+
+  <section>
+    <h2>Capture settings (like scan.py)</h2>
+    <p>
+      <label>Source
+        <select id="setting-source">
+          <option value="all">all</option>
+          <option value="following">following</option>
+          <option value="followers">followers</option>
+          <option value="friends">friends</option>
+        </select>
+      </label>
+    </p>
+    <p>
+      <label title="--force: ignore the limit and re-download profile pictures">
+        <input type="checkbox" id="setting-force"> --force
+      </label>
+      <label title="--nopfp: do not save profile pictures">
+        <input type="checkbox" id="setting-nopfp"> --nopfp
+      </label>
+    </p>
+    <p>
+      <label title="--limit: max people to store (0 = unlimited)">Limit
+        <input type="number" id="setting-limit" min="0" step="1" value="0">
+      </label>
+    </p>
   </section>
 
   <section>

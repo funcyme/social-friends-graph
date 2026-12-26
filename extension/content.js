@@ -1,29 +1,32 @@
 /*
- * Route reporter + visible-card fallback (Facebook lists only).
+ * Route reporter + per-service DOM extraction.
  *
- * This content script does not click, scroll, navigate or send requests to
- * the site, and it never looks at CSS classes. It does two passive things:
+ * This content script does not click, scroll, navigate or send requests
+ * to the site, and it never looks at CSS classes. It does three passive
+ * things:
  *
- *   1. tells the background script which page (URL) this tab is showing, so
- *      JSON responses can be attributed to a list owner/relation;
- *   2. on a Facebook friends/followers/following page, reports the profile
- *      links already visible in the list section. Facebook server-renders
- *      the first chunk of cards, so no JSON response exists for them; the
- *      visible semantic anchors (href + link text) are the only trace.
- *      These observations are always partial.
+ *   1. tells the background script which page (URL) this tab is showing,
+ *      so JSON responses can be attributed to a list owner/relation;
+ *   2. asks the current service's module (services/<service>.js, via
+ *      registry.js) for profile links already visible in a list
+ *      (Facebook/TikTok server-render a first chunk with no JSON
+ *      response; those observations are always partial);
+ *   3. asks the service module for server-rendered profile data already
+ *      embedded in the page (TikTok rehydration JSON).
  *
  * SPA navigations do not reload the page, so the URL is polled.
  */
+/* global SFGParsers */
 (function () {
   'use strict';
   var lastReported = null;
-  var lastDomSignature = null;
+  var sentSignatures = {};
 
   function report() {
     var url = window.location.href;
     if (url === lastReported) return;
     lastReported = url;
-    lastDomSignature = null;
+    sentSignatures = {};
     try {
       browser.runtime.sendMessage({ type: 'route', url: url });
     } catch (e) {
@@ -32,145 +35,39 @@
     }
   }
 
-  /* ---- Facebook visible-card extraction (semantic anchors only) ---- */
-
-  var FB_RELATIONS = {
-    friends: 'friends',
-    friends_mutual: 'mutual_friends',
-    mutual_friends: 'mutual_friends',
-    followers: 'followers',
-    following: 'following'
-  };
-  var FB_RESERVED = [
-    'watch', 'groups', 'events', 'marketplace', 'gaming', 'login', 'photo',
-    'photos', 'videos', 'stories', 'friends', 'followers', 'following',
-    'notifications', 'messages', 'search', 'settings', 'help', 'profile.php',
-    'people', 'me'
-  ];
-  var LIST_HEADING = /^(znajomi|wspólni znajomi|obserwowani|obserwujący|friends|mutual friends|followers|following)\b/i;
-  var NOT_A_NAME = /wspólnych znajomych|mutual friends|obserwuj|follow|dodaj znajomego|add friend|wiadomość|message|znajomi|friends/i;
-
-  function fbRoute() {
-    var u = window.location;
-    if (!/(^|\.)facebook\.com$/.test(u.hostname)) return null;
-    var segments = u.pathname.split('/').filter(Boolean).map(function (s) {
-      try { return decodeURIComponent(s); } catch (e) { return s; }
-    });
-    if (segments[0] === 'people' && segments[2] && /^\d+$/.test(segments[2])) {
-      return { ownerId: segments[2], ownerUsername: null, relation: FB_RELATIONS[segments[3]] || null };
+  function signatureFor(message) {
+    if (message.type === 'domObservation') {
+      return message.type + '|' + window.location.pathname + '|' +
+        message.users.map(function (u) { return u.id || u.username; }).sort().join(',');
     }
-    if (segments[0] === 'profile.php') {
-      return {
-        ownerId: new URLSearchParams(u.search).get('id'),
-        ownerUsername: null,
-        relation: FB_RELATIONS[segments[1]] || null
-      };
-    }
-    if (!segments.length || FB_RESERVED.indexOf(segments[0]) !== -1) return null;
-    return {
-      ownerId: null,
-      ownerUsername: segments[0],
-      relation: FB_RELATIONS[segments[1]] || null
-    };
+    var profile = message.profile || {};
+    var user = profile.user || {};
+    var counts = profile.counts || {};
+    return message.type + '|' + window.location.pathname + '|' +
+      (user.id || user.username || '') + '|' +
+      (user.profile_pic_url || '') + '|' +
+      counts.followers + '/' + counts.following + '/' + counts.friends;
   }
 
-  function profileFromHref(href, owner) {
-    var u;
-    try { u = new URL(href, window.location.href); } catch (e) { return null; }
-    if (!/(^|\.)facebook\.com$/.test(u.hostname)) return null;
-    var segments = u.pathname.split('/').filter(Boolean).map(function (s) {
-      try { return decodeURIComponent(s); } catch (e) { return s; }
-    });
-    var id = null;
-    var username = null;
-    if (segments[0] === 'profile.php') {
-      id = u.searchParams.get('id');
-      if (!id) return null;
-    } else if (segments[0] === 'people' && segments[2] && /^\d+$/.test(segments[2])) {
-      id = segments[2];
-    } else if (segments.length === 1 && FB_RESERVED.indexOf(segments[0]) === -1 &&
-               /^[A-Za-z0-9._-]+$/.test(segments[0])) {
-      username = segments[0];
-    } else {
-      return null;
-    }
-    if (owner.ownerId && id && String(id) === String(owner.ownerId)) return null;
-    if (owner.ownerUsername && username &&
-        username.toLowerCase() === owner.ownerUsername.toLowerCase()) return null;
-    return { id: id, username: username };
-  }
-
-  function cleanText(s) {
-    return String(s || '').replace(/\s+/g, ' ').trim();
-  }
-
-  function candidateUsers(container, owner) {
-    var byKey = {};
-    var order = [];
-    var anchors = container.querySelectorAll('a[href]');
-    for (var i = 0; i < anchors.length; i++) {
-      var a = anchors[i];
-      var profile = profileFromHref(a.getAttribute('href'), owner);
-      if (!profile) continue;
-      var img = a.querySelector('img');
-      var name = cleanText(a.textContent) || cleanText(a.getAttribute('aria-label')) ||
-        (img ? cleanText(img.getAttribute('alt')) : '');
-      if (name.length < 2 || name.length > 80 || NOT_A_NAME.test(name)) continue;
-      var key = profile.id ? 'id:' + profile.id : 'name:' + profile.username.toLowerCase();
-      var pic = img ? (img.currentSrc || img.src || null) : null;
-      if (pic && pic.indexOf('https://') !== 0) pic = null;
-      if (!byKey[key]) {
-        byKey[key] = {
-          id: profile.id,
-          username: profile.username,
-          display_name: name,
-          profile_pic_url: pic
-        };
-        order.push(key);
-      } else if (!byKey[key].profile_pic_url && pic) {
-        byKey[key].profile_pic_url = pic;
+  function extractDom() {
+    if (!window.SFGParsers || !document.body) return;
+    var messages = SFGParsers.extractDom(document, window);
+    messages.forEach(function (message) {
+      var signature = signatureFor(message);
+      if (sentSignatures[signature]) return;
+      sentSignatures[signature] = true;
+      message.url = window.location.href;
+      try {
+        browser.runtime.sendMessage(message);
+      } catch (e) {
+        delete sentSignatures[signature];
       }
-    }
-    return order.map(function (k) { return byKey[k]; });
-  }
-
-  function scanVisibleCards() {
-    var owner = fbRoute();
-    if (!owner || !owner.relation || !document.body) return;
-    // Scope to the list section: smallest ancestor of the list heading
-    // that already contains profile cards. This keeps suggestions and
-    // other page furniture out without consulting any CSS class.
-    var headings = document.querySelectorAll('h1, h2, h3, [role="heading"]');
-    var users = null;
-    for (var i = 0; i < headings.length && !users; i++) {
-      if (!LIST_HEADING.test(cleanText(headings[i].textContent))) continue;
-      var node = headings[i];
-      for (var depth = 0; depth < 8 && node.parentElement; depth++) {
-        node = node.parentElement;
-        if (node === document.body) break;
-        var found = candidateUsers(node, owner);
-        if (found.length) { users = found; break; }
-      }
-    }
-    if (!users || !users.length) return;
-    var signature = window.location.pathname + '|' +
-      users.map(function (u) { return u.id || u.username; }).sort().join(',');
-    if (signature === lastDomSignature) return;
-    lastDomSignature = signature;
-    try {
-      browser.runtime.sendMessage({
-        type: 'domObservation',
-        url: window.location.href,
-        users: users
-      });
-    } catch (e) {
-      lastDomSignature = null;
-    }
+    });
   }
 
   function tick() {
     report();
-    try { scanVisibleCards(); } catch (e) { /* never break the page */ }
+    try { extractDom(); } catch (e) { /* never break the page */ }
   }
 
   tick();
